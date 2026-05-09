@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Marstek">
+  <meta name="theme-color" content="#080d1a">
+  <title>Marstek Schema</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Bebas+Neue&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:#080d1a;color:#e2e8f0;font-family:'DM Mono',monospace}
+    #app{max-width:480px;margin:0 auto;padding:20px 16px 40px}
+    .title{font-family:'Bebas Neue',sans-serif;font-size:32px;letter-spacing:.05em;line-height:1}
+    .subtitle{font-size:11px;color:#94a3b8;margin-top:2px;text-transform:capitalize}
+    .prijsdag{font-size:11px;color:#60a5fa;margin-top:2px;font-weight:500}
+    .card{background:#111827;border:1px solid #1e293b;border-radius:10px;padding:14px;margin-bottom:16px}
+    .stat-row{display:flex;gap:8px;margin-bottom:16px}
+    .stat-card{background:#111827;border:1px solid #1e293b;border-radius:8px;padding:12px 10px;flex:1}
+    .stat-label{font-size:9px;color:#94a3b8;letter-spacing:.1em;margin-bottom:4px}
+    .stat-val{font-family:'Bebas Neue',sans-serif;font-size:24px}
+    .stat-sub{font-size:9px;color:#64748b;margin-top:2px}
+    .block-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;margin-bottom:6px;background:#111827;border:1px solid #1e293b}
+    .block-label{font-family:'Bebas Neue',sans-serif;font-size:15px}
+    .block-time{font-size:13px;color:#94a3b8}
+    .block-reason{font-size:10px;color:#94a3b8;margin-top:2px}
+    .insight{background:#052e16;border:1px solid #166534;border-radius:8px;padding:12px 14px;margin-bottom:16px;font-size:11px;color:#86efac;line-height:1.8}
+    .insight-title{font-size:10px;color:#86efac;letter-spacing:.08em;margin-bottom:8px}
+    .weather-row{display:flex;gap:8px;margin-top:8px}
+    .weather-cell{background:#0f172a;border-radius:6px;padding:8px 6px;flex:1;text-align:center}
+    .weather-cell-label{font-size:9px;color:#94a3b8;margin-bottom:2px}
+    .weather-cell-val{font-family:'Bebas Neue',sans-serif;font-size:16px}
+    .input-label{font-size:10px;color:#94a3b8;margin-top:12px;display:block}
+    .input-field{background:#1e293b;border:1px solid #334155;border-radius:6px;padding:8px 12px;color:#e2e8f0;font-family:'DM Mono',monospace;font-size:13px;width:100%;outline:none;margin-top:4px}
+    .input-field:focus{border-color:#3b82f6}
+    .btn-primary{border:none;border-radius:6px;padding:10px 14px;font-family:'DM Mono',monospace;font-size:11px;cursor:pointer;background:#1d4ed8;color:#fff;width:100%;margin-top:12px}
+    .btn-secondary{border:none;border-radius:6px;padding:8px 14px;font-family:'DM Mono',monospace;font-size:10px;cursor:pointer;background:#1e293b;color:#94a3b8}
+    .warning{font-size:11px;color:#f59e0b;margin-bottom:14px}
+    .loading{text-align:center;padding:40px 0;color:#94a3b8;font-size:12px;letter-spacing:.1em}
+    .footer{font-size:9px;color:#475569;margin-top:20px;line-height:1.6}
+    .section-title{font-size:10px;color:#94a3b8;letter-spacing:.12em;margin-bottom:10px}
+    canvas{display:block;width:100%}
+    .header-row{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px}
+  </style>
+</head>
+<body>
+<div id="app">
+  <div class="header-row">
+    <div>
+      <div class="title">MARSTEK</div>
+      <div class="subtitle" id="datestr"></div>
+      <div class="prijsdag" id="prijsdag"></div>
+    </div>
+    <button class="btn-secondary" onclick="init()" style="margin-top:4px">↺ Vernieuwen</button>
+  </div>
+  <div id="weather-block"></div>
+  <div id="main-block"><div class="loading">OPHALEN...</div></div>
+  <div class="footer">
+    Cuijk 51.73N 5.88E | 2.94 kWp | Handling 2ct | BTW 21% | EB gesaldeerd<br>
+    Cyclus 8u dag N → 8u dag N+1 | Schakelmoment = goedkoopste zonne-uur - 1
+  </div>
+</div>
+<script>
+const VAT=1.21, HANDLING=2.0, BATTERY=3.66;
+const ZONSOPKOMST=7, ZONSONDERGANG=19;
+const DAGIMPORT=[11.6,9.6,5.1,3.8,1.6,2.0,2.1,2.4,2.6,5.7,9.8,8.4];
+let prijsDag = null; // datum waarvoor de prijzen gelden
+
+function toZP(kaal){return(kaal+HANDLING)*VAT;}
+
+function parsePrices(contents){
+  try{
+    const json=JSON.parse(contents);
+    const rows=json?.data?.Rows;
+    if(!rows)return null;
+    const prices=[];
+    rows.forEach(row=>{
+      if(!row.IsExtraRow&&row.Columns){
+        const col=row.Columns.find(c=>c.Name==="NL");
+        if(col&&col.Value&&col.Value!=="-"){
+          const raw=parseFloat(col.Value.replace(",",".").replace(/\s/g,""));
+          const kaal=raw>5?raw/10:raw;
+          const hour=parseInt((row.StartTime||row.Name||"0").split("T")[1]?.substring(0,2)||row.Name);
+          if(!isNaN(kaal)&&!isNaN(hour))
+            prices.push({hour,kaal:parseFloat(kaal.toFixed(2)),zp:parseFloat(toZP(kaal).toFixed(2))});
+        }
+      }
+    });
+    return prices.length>=20?prices:null;
+  }catch{return null;}
+}
+
+function buildSchedule(prices,ochtendProd,prijzenMorgen){
+  if(!prices||!prices.length)return null;
+  const maand=new Date().getMonth();
+  const dagImport=DAGIMPORT[maand];
+  // Goedkoopste zonne-uur 11-16u
+  const zonnig=prices.filter(p=>p.hour>=11&&p.hour<=16);
+  if(!zonnig.length)return null;
+  const minKaal=Math.round(Math.min(...zonnig.map(p=>p.kaal))*10)/10;
+  const cheapSolar=zonnig.find(p=>Math.round(p.kaal*10)/10<=minKaal+0.1);
+  const schakeluur=Math.max(9,cheapSolar.hour-1);
+
+  // Avondpiekuur: duurste uur tussen 18-23u vandaag
+  const avondUren=prices.filter(p=>p.hour>=18&&p.hour<=23);
+  const avondPiek=avondUren.length?avondUren.reduce((best,p)=>p.zp>best.zp?p:best,avondUren[0]):null;
+  const avondPiekUur=avondPiek?avondPiek.hour:20;
+
+  // Ochtendpiek dag+1: duurste uur 6-8u morgen (indien beschikbaar)
+  const ochtendPiekMorgen=prijzenMorgen?
+    prijzenMorgen.filter(p=>p.hour>=6&&p.hour<8).reduce((best,p)=>p.zp>best.zp?p:best,prijzenMorgen.find(p=>p.hour>=6&&p.hour<8)||{hour:7,zp:null}):
+    null;
+
+  // Gem. ochtendprijs 8-schakeluur (terugleveren)
+  const ochtendUren=prices.filter(p=>p.hour>=8&&p.hour<schakeluur);
+  const avgOchtend=ochtendUren.length?ochtendUren.reduce((s,p)=>s+p.zp,0)/ochtendUren.length:cheapSolar.zp;
+
+  // Gem. avond/nacht (excl. avondpiekuur zelf)
+  const avondNacht=prices.filter(p=>(p.hour>avondPiekUur||p.hour<6)&&p.hour!==avondPiekUur);
+  const avgAvondNacht=avondNacht.length?avondNacht.reduce((s,p)=>s+p.zp,0)/avondNacht.length:cheapSolar.zp;
+
+  // Kostprijs batterij = laadprijs / rendement
+  const kostprijsBatterij=cheapSolar.zp/0.90;
+
+  // CYCLUSWINST 8u dag N → 8u dag N+1
+  // Lading: 3,66 kWh volledig laden
+  // Opbrengst avond: avondpiekuur × 800W = max 0,8 kWh (1u × 800W)
+  // Opbrengst ochtend: 6-8u × 800W = max 1,6 kWh (2u × 800W)
+  // Rest lading (3,66 - 0,8 - 1,6 = 1,26 kWh): zelfconsumptie (besparing = avgAvondNacht)
+  const ontlaadAvond=Math.min(0.8,BATTERY);
+  const ontlaadOchtend=Math.min(1.6,Math.max(0,BATTERY-ontlaadAvond));
+  const restZelf=Math.max(0,BATTERY-ontlaadAvond-ontlaadOchtend);
+
+  const opbrengstAvond=ontlaadAvond*avondPiek.zp;
+  const ochtendPrijsMorgen=ochtendPiekMorgen&&ochtendPiekMorgen.zp?ochtendPiekMorgen.zp:null;
+  const opbrengstOchtend=ochtendPrijsMorgen?ontlaadOchtend*ochtendPrijsMorgen:null;
+  const bespZelf=restZelf*avgAvondNacht;
+  const laadKosten=BATTERY*kostprijsBatterij;
+
+  const cyclusWinstBekend=opbrengstAvond+bespZelf-laadKosten;
+  const cyclusWinstTotaal=opbrengstOchtend!==null?cyclusWinstBekend+opbrengstOchtend:null;
+
+  // Dagwinst voor stat-card (alleen bekende deel)
+  const dagWinst=cyclusWinstBekend;
+  const maandWinst=dagWinst*30;
+
+  const blocks=[
+    {start:0,end:6,mode:"zelfconsumptie",reason:"Nacht (0-6u) — batterij dekt huisverbruik"},
+    {start:6,end:8,mode:"ontladen",reason:"Ochtendpiek dag N+1 (6-8u) — 800W max, ~1,6 kWh"},
+    {start:8,end:schakeluur,mode:"niets",reason:`Terugleveren zon (8-${schakeluur}u) — gem. ${avgOchtend.toFixed(1)} ct`},
+    {start:schakeluur,end:avondPiekUur,mode:"zelfconsumptie",reason:`Laden (${schakeluur}-${avondPiekUur}u) — goedkoopste zon ${cheapSolar.hour}u @ ${cheapSolar.zp.toFixed(1)} ct → vol (3,66 kWh)`},
+    {start:avondPiekUur,end:avondPiekUur+1,mode:"ontladen",reason:`Avondpiek ${avondPiekUur}-${avondPiekUur+1}u — ${avondPiek.zp.toFixed(1)} ct, 800W, ~0,8 kWh`},
+    {start:avondPiekUur+1,end:24,mode:"zelfconsumptie",reason:`Avond/nacht (${avondPiekUur+1}-24u) — gem. ${avgAvondNacht.toFixed(1)} ct`},
+  ].filter(b=>b.start<b.end);
+
+  return{blocks,cheapSolar,schakeluur,avondPiek,avondPiekUur,avgOchtend,avgAvondNacht,
+    kostprijsBatterij,dagWinst,maandWinst,dagImport,ochtendProd,
+    ontlaadAvond,ontlaadOchtend,restZelf,
+    opbrengstAvond,opbrengstOchtend,ochtendPrijsMorgen,bespZelf,laadKosten,
+    cyclusWinstBekend,cyclusWinstTotaal};
+}
+
+const modeColor={zelfconsumptie:"#60a5fa",niets:"#475569",ontladen:"#f87171"};
+const modeLabel={zelfconsumptie:"ZELFCONSUMPTIE",niets:"NIETS",ontladen:"ONTLADEN"};
+const modeIcon={zelfconsumptie:"☀",niets:"—",ontladen:"↗"};
+
+function drawChart(prices,schakeluur,avondPiekUur){
+  const canvas=document.createElement('canvas');
+  const W=Math.min(window.innerWidth-48,448);
+  const H=130;
+  canvas.width=W*2;canvas.height=H*2;
+  canvas.style.width=W+'px';canvas.style.height=H+'px';
+  const ctx=canvas.getContext('2d');
+  ctx.scale(2,2);
+  const vals=prices.map(p=>p.zp);
+  const min=Math.min(...vals),max=Math.max(...vals);
+  const barW=W/prices.length;
+  const pad=20;
+  const zeroY=H-pad-(0-min)/(max-min||1)*(H-pad-4);
+  prices.forEach((p,i)=>{
+    const ratio=(p.zp-min)/(max-min||1);
+    let color=p.zp<0?'#22d3ee':ratio<0.25?'#4ade80':ratio<0.55?'#a3e635':ratio<0.75?'#facc15':'#f87171';
+    const barH=Math.abs(p.zp)/(max-min||1)*(H-pad-4)+2;
+    const x=p.hour*barW; // positie op basis van uur
+    const y=p.zp>=0?zeroY-barH:zeroY;
+    ctx.fillStyle=color;ctx.globalAlpha=0.85;
+    ctx.beginPath();
+    if(p.zp>=0)ctx.roundRect(x+1,y,barW-2,barH,[2,2,0,0]);
+    else ctx.roundRect(x+1,y,barW-2,barH,[0,0,2,2]);
+    ctx.fill();
+  });
+  if(schakeluur!==undefined){
+    ctx.globalAlpha=0.8;ctx.strokeStyle='#60a5fa';
+    ctx.setLineDash([3,3]);ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(schakeluur*barW,0);ctx.lineTo(schakeluur*barW,H-pad);ctx.stroke();
+  }
+  if(avondPiekUur!==undefined){
+    ctx.globalAlpha=0.7;ctx.strokeStyle='#f87171';
+    ctx.setLineDash([3,3]);ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(avondPiekUur*barW,0);ctx.lineTo(avondPiekUur*barW,H-pad);ctx.stroke();
+    ctx.beginPath();ctx.moveTo((avondPiekUur+1)*barW,0);ctx.lineTo((avondPiekUur+1)*barW,H-pad);ctx.stroke();
+  }
+  ctx.globalAlpha=0.3;ctx.strokeStyle='#475569';ctx.setLineDash([]);ctx.lineWidth=0.5;
+  ctx.beginPath();ctx.moveTo(0,zeroY);ctx.lineTo(W,zeroY);ctx.stroke();
+  ctx.globalAlpha=1;ctx.fillStyle='#475569';
+  ctx.font='8px DM Mono,monospace';ctx.textAlign='center';
+  [0,3,6,9,12,15,18,21].forEach(h=>{ctx.fillText(h,h*barW+barW/2,H-6);});
+  return canvas;
+}
+
+let currentWeather=null;
+
+function renderWeather(w){
+  if(!w)return'';
+  return`<div class="card" style="border-color:${w.color}44;padding:12px 14px">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
+      <div style="font-family:'Bebas Neue',sans-serif;font-size:22px;color:${w.color};min-width:90px">${w.label}</div>
+      <div style="font-size:10px;color:${w.color}">${w.advice}</div>
+    </div>
+    <div class="weather-row">
+      <div class="weather-cell"><div class="weather-cell-label">OCHTEND 7-12u</div><div class="weather-cell-val" style="color:${w.color}">${w.ochtendProd} kWh</div></div>
+      <div class="weather-cell"><div class="weather-cell-label">DAG TOTAAL</div><div class="weather-cell-val" style="color:#94a3b8">${w.dagProd} kWh</div></div>
+      <div class="weather-cell"><div class="weather-cell-label">NEERSLAG</div><div class="weather-cell-val" style="color:${parseFloat(w.rain)>1?'#f87171':'#94a3b8'}">${w.rain} mm</div></div>
+    </div>
+  </div>`;
+}
+
+function renderMain(prices,prijzenMorgen){
+  const ochtendProd=currentWeather?parseFloat(currentWeather.ochtendProd):8.0;
+  const schedule=buildSchedule(prices,ochtendProd,prijzenMorgen);
+  const main=document.getElementById('main-block');
+  if(!schedule){main.innerHTML='<div class="loading">Geen prijsdata</div>';return;}
+  main.innerHTML='';
+
+  const chartDiv=document.createElement('div');
+  chartDiv.className='card';
+  chartDiv.style.cssText='padding:14px 6px 8px;margin-bottom:16px';
+  const lbl=document.createElement('div');
+  lbl.style.cssText='font-size:10px;color:#94a3b8;padding-left:8px;margin-bottom:8px';
+  lbl.textContent='ZONNEPLAN PRIJS PER UUR (ct/kWh, excl. EB)';
+  chartDiv.appendChild(lbl);
+  chartDiv.appendChild(drawChart(prices,schedule.schakeluur,schedule.avondPiekUur));
+  const sub=document.createElement('div');
+  sub.style.cssText='font-size:9px;color:#64748b;padding-left:8px;margin-top:4px';
+  sub.textContent=`— blauw = schakelmoment ${schedule.schakeluur}:00u  |  — rood = avondpiek ${schedule.avondPiekUur}:00u`;
+  chartDiv.appendChild(sub);
+  main.appendChild(chartDiv);
+
+  const dagWinstColor=schedule.dagWinst>20?'#4ade80':'#facc15';
+  const statsDiv=document.createElement('div');
+  statsDiv.innerHTML=`<div class="stat-row">
+    <div class="stat-card"><div class="stat-label">SCHAKELMOMENT</div><div class="stat-val" style="color:#60a5fa">${schedule.schakeluur}:00</div><div class="stat-sub">niets → laden</div></div>
+    <div class="stat-card"><div class="stat-label">AVONDPIEK</div><div class="stat-val" style="color:#f87171">${schedule.avondPiekUur}:00</div><div class="stat-sub">${schedule.avondPiek.zp.toFixed(1)} ct</div></div>
+    <div class="stat-card"><div class="stat-label">CYCLUS WINST</div><div class="stat-val" style="color:${dagWinstColor}">${schedule.dagWinst.toFixed(0)}ct</div><div class="stat-sub">8u→8u (deels)</div></div>
+  </div>`;
+  main.appendChild(statsDiv);
+
+  const schemaDiv=document.createElement('div');
+  schemaDiv.style.marginBottom='16px';
+  schemaDiv.innerHTML=`<div class="section-title">SCHEMA</div>`;
+  schedule.blocks.forEach(b=>{
+    const color=modeColor[b.mode]||'#334155';
+    const row=document.createElement('div');
+    row.className='block-row';
+    row.innerHTML=`
+      <div style="width:4px;align-self:stretch;border-radius:2px;min-height:36px;background:${color}"></div>
+      <div style="flex:1">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span class="block-label" style="color:${color}">${modeIcon[b.mode]||''} ${modeLabel[b.mode]||b.mode.toUpperCase()}</span>
+          <span class="block-time">${String(b.start).padStart(2,'0')}-${String(b.end).padStart(2,'0')}u</span>
+        </div>
+        <div class="block-reason">${b.reason}</div>
+      </div>`;
+    schemaDiv.appendChild(row);
+  });
+  main.appendChild(schemaDiv);
+
+  // Cyclusoverzicht 8u dag N → 8u dag N+1
+  const ochtendPrijsStr=schedule.ochtendPrijsMorgen!==null
+    ?`${schedule.ochtendPrijsMorgen.toFixed(1)} ct`
+    :'<span style="color:#facc15">nog onbekend (na 13u)</span>';
+  const opbrengstOchtendStr=schedule.opbrengstOchtend!==null
+    ?`+${schedule.opbrengstOchtend.toFixed(1)} ct`
+    :'<span style="color:#facc15">nog onbekend</span>';
+  const totaalStr=schedule.cyclusWinstTotaal!==null
+    ?`~${schedule.cyclusWinstTotaal.toFixed(0)} ct | ~&euro;${(schedule.cyclusWinstTotaal*30/100).toFixed(2)}/mnd`
+    :`~${schedule.cyclusWinstBekend.toFixed(0)} ct + ochtend onbekend`;
+
+  const winstDiv=document.createElement('div');
+  winstDiv.innerHTML=`
+    <div class="insight">
+      <div class="insight-title">CYCLUS 8u DAG N → 8u DAG N+1 (3,66 kWh)</div>
+      <span style="color:#94a3b8">LADEN</span><br>
+      &nbsp; Laadprijs (${schedule.cheapSolar.hour}u): ${schedule.cheapSolar.zp.toFixed(1)} ct → kostprijs: ${schedule.kostprijsBatterij.toFixed(1)} ct/kWh<br>
+      &nbsp; Laadkosten 3,66 kWh: −${schedule.laadKosten.toFixed(1)} ct<br>
+      <span style="color:#94a3b8">ONTLADEN</span><br>
+      &nbsp; Avondpiek ${schedule.avondPiekUur}u (0,8 kWh × ${schedule.avondPiek.zp.toFixed(1)} ct): +${schedule.opbrengstAvond.toFixed(1)} ct<br>
+      &nbsp; Zelfcons. rest ${schedule.restZelf.toFixed(2)} kWh × ${schedule.avgAvondNacht.toFixed(1)} ct: +${schedule.bespZelf.toFixed(1)} ct<br>
+      &nbsp; Ochtendpiek 6-8u dag N+1 (prijs: ${ochtendPrijsStr}): ${opbrengstOchtendStr}<br>
+      <strong>Cycluswinst (bekend): ${schedule.cyclusWinstBekend.toFixed(0)} ct</strong><br>
+      <strong>Totaal: ${totaalStr}</strong><br>
+      <span style="font-size:10px;color:#4ade80">Zonneplan prijzen excl. EB</span>
+    </div>
+    <button class="btn-secondary" onclick="showManual()">✎ Handmatig invoeren</button>`;
+  main.appendChild(winstDiv);
+}
+
+function showManual(){
+  document.getElementById('main-block').innerHTML=`
+    <div class="card">
+      <div class="warning">LIVE DATA NIET BESCHIKBAAR</div>
+      <label class="input-label">Goedkoopste zonne-uur (Zonneplan ct excl. EB)</label>
+      <input class="input-field" type="number" step="0.1" placeholder="bijv. -0.4" id="inp-solar">
+      <label class="input-label">Schakeluur (= goedkoopste zonne-uur - 1)</label>
+      <input class="input-field" type="number" step="1" placeholder="bijv. 12" id="inp-schakel">
+      <label class="input-label">Avondpiekuur 18-23u (Zonneplan ct)</label>
+      <input class="input-field" type="number" step="0.1" placeholder="bijv. 22.0" id="inp-avondpiek">
+      <label class="input-label">Avondpiekuur (bijv. 20)</label>
+      <input class="input-field" type="number" step="1" placeholder="bijv. 20" id="inp-avonduur">
+      <label class="input-label">Gem. avond/nacht prijs excl. piekuur (Zonneplan ct)</label>
+      <input class="input-field" type="number" step="0.1" placeholder="bijv. 13.0" id="inp-avond">
+      <label class="input-label">Ochtendprijs dag N+1 6-8u (leeg laten = onbekend)</label>
+      <input class="input-field" type="number" step="0.1" placeholder="optioneel, bijv. 14.0" id="inp-morgen">
+      <button class="btn-primary" onclick="applyManual()">SCHEMA BEREKENEN</button>
+    </div>`;
+}
+
+function applyManual(){
+  const cs=parseFloat(document.getElementById('inp-solar').value.replace(',','.'));
+  const su=parseInt(document.getElementById('inp-schakel').value);
+  const ap=parseFloat(document.getElementById('inp-avondpiek').value.replace(',','.'));
+  const au=parseInt(document.getElementById('inp-avonduur').value);
+  const av=parseFloat(document.getElementById('inp-avond').value.replace(',','.'));
+  const morgenRaw=document.getElementById('inp-morgen').value.replace(',','.');
+  const morgen=morgenRaw?parseFloat(morgenRaw):null;
+  if(isNaN(cs)||isNaN(su)||isNaN(ap)||isNaN(au)||isNaN(av)){alert('Vul de verplichte velden in');return;}
+  const synthetic=Array.from({length:24},(_,h)=>{
+    let zp;
+    if(h===su+1)zp=cs;
+    else if(h>su+1&&h<18)zp=cs+3;
+    else if(h===au)zp=ap;
+    else if(h>=8&&h<su)zp=(cs+3+av)/2;
+    else zp=av;
+    return{hour:h,zp:parseFloat(zp.toFixed(2)),kaal:parseFloat((zp/VAT-HANDLING).toFixed(2))};
+  });
+  const prijzenMorgen=morgen?Array.from({length:24},(_,h)=>({hour:h,zp:morgen,kaal:parseFloat((morgen/VAT-HANDLING).toFixed(2))})):null;
+  renderMain(synthetic,prijzenMorgen);
+}
+
+async function init(){
+  document.getElementById('main-block').innerHTML='<div class="loading">OPHALEN...</div>';
+
+  // Weer voor morgen
+  try{
+    const tomorrow=new Date();
+    tomorrow.setDate(tomorrow.getDate()+1);
+    const ds=tomorrow.toISOString().split('T')[0];
+    const url=`https://api.open-meteo.com/v1/forecast?latitude=51.73&longitude=5.88&hourly=shortwave_radiation,precipitation&timezone=Europe%2FAmsterdam&start_date=${ds}&end_date=${ds}`;
+    const res=await fetch(url);
+    if(res.ok){
+      const json=await res.json();
+      const hours=json.hourly.time.map((t,i)=>({hour:parseInt(t.split('T')[1].substring(0,2)),ghi:json.hourly.shortwave_radiation[i],rain:json.hourly.precipitation[i]}));
+      const PEAK=2.94,EFF=0.80;
+      const prod=hours.map(h=>({hour:h.hour,kwh:h.ghi*PEAK*EFF/1000,rain:h.rain}));
+      const ochtendProd=prod.filter(h=>h.hour>=7&&h.hour<12).reduce((s,h)=>s+h.kwh,0);
+      const dagProd=prod.filter(h=>h.hour>=6&&h.hour<=20).reduce((s,h)=>s+h.kwh,0);
+      const rain=hours.filter(h=>h.hour>=6&&h.hour<=20).reduce((s,h)=>s+h.rain,0);
+      let label,color,advice;
+      if(ochtendProd>5){label='Zonnig';color='#facc15';advice='Schakelmoment loont!';}
+      else if(ochtendProd>2){label='Bewolkt met zon';color='#a3e635';advice='Schakelmoment minder zeker.';}
+      else{label='Bewolkt';color='#64748b';advice='Weinig overschot verwacht.';}
+      currentWeather={label,color,advice,ochtendProd:ochtendProd.toFixed(1),dagProd:dagProd.toFixed(1),rain:rain.toFixed(1)};
+      document.getElementById('weather-block').innerHTML=renderWeather(currentWeather);
+    }
+  }catch{}
+
+  const errors=[];
+
+  // Helper: haal EnergyZero prijzen op voor een dag (offset tov vandaag)
+  async function fetchEZPrices(offset){
+    const d=new Date();
+    d.setDate(d.getDate()+offset);
+    const from=d.toISOString().split('T')[0]+'T00:00:00.000Z';
+    const till=d.toISOString().split('T')[0]+'T23:59:59.000Z';
+    const url=`https://api.energyzero.nl/v1/energyprices?fromDate=${from}&tillDate=${till}&interval=4&usageType=1&inclBtw=false`;
+    const res=await fetch(url);
+    if(!res.ok)return null;
+    const json=await res.json();
+    if(!json.Prices||json.Prices.length<20)return null;
+    const sorted=json.Prices.sort((a,b)=>new Date(a.readingDate)-new Date(b.readingDate));
+    return sorted.slice(0,24).map((p,i)=>{
+      const kaal=p.price*100;
+      const hour=(i+2)%24;
+      return{hour,kaal:parseFloat(kaal.toFixed(2)),zp:parseFloat(toZP(kaal).toFixed(2)),rawDate:p.readingDate};
+    }).sort((a,b)=>a.hour-b.hour);
+  }
+
+  // Probeer morgen, dan vandaag — haal ook dag+2 op voor ochtendprijzen dag N+1
+  for(const offset of [1,0]){
+    try{
+      const prices=await fetchEZPrices(offset);
+      if(prices){
+        // Probeer ook dag N+1 (voor ochtendprijzen 6-8u na de avondpiek)
+        let prijzenMorgen=null;
+        try{ prijzenMorgen=await fetchEZPrices(offset+1); }catch{}
+        const prijsDatum=new Date();
+        prijsDatum.setDate(prijsDatum.getDate()+offset);
+        document.getElementById('prijsdag').textContent=
+          'Prijzen voor: '+prijsDatum.toLocaleDateString('nl-NL',{weekday:'long',day:'numeric',month:'long'});
+        if(prijzenMorgen){
+          const morgenDatum=new Date();
+          morgenDatum.setDate(morgenDatum.getDate()+offset+1);
+          document.getElementById('prijsdag').textContent+=
+            ' | ochtend N+1: '+morgenDatum.toLocaleDateString('nl-NL',{day:'numeric',month:'short'});
+        }
+        renderMain(prices,prijzenMorgen);return;
+      } else{errors.push(`EZ+${offset}: onvoldoende data`);}
+    }catch(e){errors.push(`EZ+${offset}: ${e.message}`);}
+  }
+
+  // Fallback NordPool
+  try{
+    const res=await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent('https://www.nordpoolgroup.com/api/marketdata/page/10?currency=EUR')}`);
+    if(res.ok){
+      const json=await res.json();
+      const parsed=parsePrices(json.contents);
+      if(parsed&&parsed.length>=20){renderMain(parsed,null);return;}
+      else{errors.push('NP: onvoldoende data');}
+    } else{errors.push(`NP: HTTP ${res.status}`);}
+  }catch(e){errors.push('NP: '+e.message);}
+
+  document.getElementById('main-block').innerHTML=`
+    <div class="card">
+      <div class="warning">LIVE DATA NIET BESCHIKBAAR</div>
+      <div style="font-size:10px;color:#f87171;margin-bottom:12px;word-break:break-all">${errors.join('<br>')}</div>
+      <label class="input-label">Goedkoopste zonne-uur (Zonneplan ct excl. EB)</label>
+      <input class="input-field" type="number" step="0.1" placeholder="bijv. -0.4" id="inp-solar">
+      <label class="input-label">Gem. ochtendprijs 9u-schakeluur (Zonneplan ct)</label>
+      <input class="input-field" type="number" step="0.1" placeholder="bijv. 6.5" id="inp-ochtend">
+      <label class="input-label">Schakeluur (= goedkoopste zonne-uur - 1)</label>
+      <input class="input-field" type="number" step="1" placeholder="bijv. 12" id="inp-schakel">
+      <label class="input-label">Gem. avond/nacht prijs 19-7u (Zonneplan ct)</label>
+      <input class="input-field" type="number" step="0.1" placeholder="bijv. 13.0" id="inp-avond">
+      <button class="btn-primary" onclick="applyManual()">SCHEMA BEREKENEN</button>
+    </div>`;
+}
+
+document.getElementById('datestr').textContent='Vandaag: '+new Date().toLocaleDateString('nl-NL',{weekday:'long',day:'numeric',month:'long'});
+init();
+</script>
+</body>
+</html>
